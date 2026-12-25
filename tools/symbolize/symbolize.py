@@ -43,7 +43,7 @@ dbghelp.SymFromAddrW.argtypes = [wintypes.HANDLE, ctypes.c_uint64, ctypes.POINTE
 dbghelp.SymGetLineFromAddrW64.argtypes = [wintypes.HANDLE, ctypes.c_uint64, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(IMAGEHLP_LINEW64)]
 
 def lookup(offset):
-    sym = SYMBOL_INFOW(); sym.SizeOfStruct = ctypes.sizeof(SYMBOL_INFOW) - MAX_NAME * 2 + 2; sym.MaxNameLen = MAX_NAME
+    sym = SYMBOL_INFOW(); sym.SizeOfStruct = 88; sym.MaxNameLen = MAX_NAME  # 88 = sizeof(SYMBOL_INFOW) with Name[1]
     disp = ctypes.c_uint64(0)
     if not dbghelp.SymFromAddrW(h, BASE + offset, ctypes.byref(disp), ctypes.byref(sym)):
         return "?? (err %d)" % ctypes.GetLastError()
