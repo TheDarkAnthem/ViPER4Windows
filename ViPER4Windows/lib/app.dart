@@ -18,15 +18,13 @@ import 'package:viper4windows/pages/tone_page.dart';
 import 'package:viper4windows/services/file_logger.dart';
 import 'package:viper4windows/services/settings_service.dart';
 import 'package:viper4windows/theme/app_colors.dart';
+import 'package:viper4windows/widgets/app_shell.dart';
 import 'package:viper4windows/widgets/app_window_buttons.dart';
+import 'package:viper4windows/widgets/device_chip.dart';
 import 'package:viper4windows/widgets/status_indicator.dart';
 import 'package:window_manager/window_manager.dart';
 
-const _deepBg = Color(0xFF1A1A2E);
-const _navBg = Color(0xFF0F3460);
-// The in-app title bar is the window's only title bar.
-const _titleBarHeight = 40.0;
-const _paneCompactWidth = 40.0;
+const _deepBg = AppColors.surface;
 final _log = AppLogger('App');
 
 class ViperApp extends StatefulWidget {
@@ -76,10 +74,6 @@ class _ViperAppState extends State<ViperApp> {
         brightness: Brightness.dark,
         accentColor: Colors.purple,
         scaffoldBackgroundColor: _deepBg,
-        navigationPaneTheme: NavigationPaneThemeData(
-          backgroundColor: _navBg,
-          highlightColor: AppColors.accent,
-        ),
         fontFamily: 'Inter',
       ),
       home: _Shell(onLocaleChanged: _setLocale),
@@ -151,9 +145,7 @@ class _ShellState extends State<_Shell> with WindowListener {
     if (event.buttons != kPrimaryButton) return;
     final position = event.position;
     final onEmptyTitleBar =
-        position.dy <= _titleBarHeight &&
-        // The pane toggle button sits at the left end of the bar.
-        position.dx > _paneCompactWidth &&
+        position.dy <= AppShell.titleBarHeight &&
         !_isInside(_titleBarControlsKey, position) &&
         !_isInside(_windowButtonsKey, position);
     if (!onEmptyTitleBar) {
@@ -297,6 +289,27 @@ class _ShellState extends State<_Shell> with WindowListener {
     }
   }
 
+  Widget _pageFor(int index) {
+    switch (index) {
+      case 0:
+        return const OutputPage();
+      case 1:
+        return const EqualizerPage();
+      case 2:
+        return const TonePage();
+      case 3:
+        return const SpatialPage();
+      case 4:
+        return const DynamicsPage();
+      case 5:
+        return const DevicesPage();
+      case 6:
+        return const PresetPage();
+      default:
+        return SettingsPage(onLocaleChanged: widget.onLocaleChanged);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = context.watch<ViperState>();
@@ -304,23 +317,10 @@ class _ShellState extends State<_Shell> with WindowListener {
 
     return Listener(
       onPointerDown: _onPointerDown,
-      child: _buildNavigationView(state, l),
-    );
-  }
-
-  Widget _buildNavigationView(ViperState state, S l) {
-    return NavigationView(
-      titleBar: TitleBar(
-        isBackButtonVisible: false,
-        height: _titleBarHeight,
-        // Dragging an empty part of the bar moves the window.
-        onDragStarted: windowManager.startDragging,
-        captionControls: AppWindowButtons(
-          key: _windowButtonsKey,
-          isMaximized: _isMaximized,
-          height: _titleBarHeight,
-        ),
-        title: Row(
+      child: AppShell(
+        // Dragging an empty part of the title bar moves the window.
+        onDragStart: windowManager.startDragging,
+        leading: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             const StatusIndicator(),
@@ -328,7 +328,7 @@ class _ShellState extends State<_Shell> with WindowListener {
             Text(
               l.appTitle,
               style: TextStyle(
-                fontSize: 14,
+                fontSize: 13.5,
                 fontWeight: FontWeight.w700,
                 color: AppColors.accent,
                 letterSpacing: 0.5,
@@ -336,42 +336,13 @@ class _ShellState extends State<_Shell> with WindowListener {
             ),
           ],
         ),
-        endHeader: Row(
+        trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (state.currentDeviceName.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xFF00E676),
-                        boxShadow: [
-                          BoxShadow(
-                            color: const Color(
-                              0xFF00E676,
-                            ).withValues(alpha: 0.5),
-                            blurRadius: 4,
-                            spreadRadius: 1,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      state.currentDeviceName,
-                      style: const TextStyle(
-                        fontSize: 11,
-                        color: Color(0xFF888888),
-                      ),
-                    ),
-                  ],
-                ),
+                padding: const EdgeInsets.only(right: 16),
+                child: DeviceChip(name: state.currentDeviceName),
               ),
             KeyedSubtree(
               key: _titleBarControlsKey,
@@ -379,59 +350,43 @@ class _ShellState extends State<_Shell> with WindowListener {
             ),
           ],
         ),
-      ),
-      pane: NavigationPane(
-        selected: _selectedIndex,
-        onChanged: (i) => setState(() => _selectedIndex = i),
-        displayMode: PaneDisplayMode.compact,
-        size: const NavigationPaneSize(
-          compactWidth: _paneCompactWidth,
-          openWidth: 180,
+        windowButtons: AppWindowButtons(
+          key: _windowButtonsKey,
+          isMaximized: _isMaximized,
+          height: AppShell.titleBarHeight,
         ),
-        items: [
-          PaneItem(
-            icon: Icon(FluentIcons.volume2, size: 16.0),
-            title: Text(l.navOutput),
-            body: const OutputPage(),
+        destinations: [
+          ShellDestination(icon: FluentIcons.volume2, label: l.navOutput),
+          ShellDestination(icon: FluentIcons.equalizer, label: l.navEqualizer),
+          ShellDestination(icon: FluentIcons.music_note, label: l.navTone),
+          ShellDestination(
+            icon: FluentIcons.communications,
+            label: l.navSpatial,
           ),
-          PaneItem(
-            icon: Icon(FluentIcons.equalizer, size: 16.0),
-            title: Text(l.navEqualizer),
-            body: const EqualizerPage(),
-          ),
-          PaneItem(
-            icon: Icon(FluentIcons.music_note, size: 16.0),
-            title: Text(l.navTone),
-            body: const TonePage(),
-          ),
-          PaneItem(
-            icon: Icon(FluentIcons.communications, size: 16.0),
-            title: Text(l.navSpatial),
-            body: const SpatialPage(),
-          ),
-          PaneItem(
-            icon: Icon(FluentIcons.charticulator_linking_sequence, size: 16.0),
-            title: Text(l.navDynamics),
-            body: const DynamicsPage(),
+          ShellDestination(
+            icon: FluentIcons.charticulator_linking_sequence,
+            label: l.navDynamics,
           ),
         ],
-        footerItems: [
-          PaneItem(
-            icon: Icon(FluentIcons.speakers, size: 16.0),
-            title: Text(l.navDevices),
-            body: const DevicesPage(),
+        footerDestinations: [
+          ShellDestination(icon: FluentIcons.speakers, label: l.navDevices),
+          ShellDestination(
+            icon: FluentIcons.documentation,
+            label: l.navPresets,
           ),
-          PaneItem(
-            icon: Icon(FluentIcons.documentation, size: 16.0),
-            title: Text(l.navPresets),
-            body: const PresetPage(),
-          ),
-          PaneItem(
-            icon: Icon(FluentIcons.settings, size: 16.0),
-            title: Text(l.navSettings),
-            body: SettingsPage(onLocaleChanged: widget.onLocaleChanged),
-          ),
+          ShellDestination(icon: FluentIcons.settings, label: l.navSettings),
         ],
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: (i) => setState(() => _selectedIndex = i),
+        // Only the current page is built, as before: a page starts fresh
+        // each time it is opened.
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 120),
+          child: KeyedSubtree(
+            key: ValueKey<int>(_selectedIndex),
+            child: _pageFor(_selectedIndex),
+          ),
+        ),
       ),
     );
   }

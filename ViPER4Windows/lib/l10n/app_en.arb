@@ -204,6 +204,16 @@
   "regModeLfxGfx": "LFX + GFX (legacy)",
   "regModeGfx": "GFX only (legacy)",
   "applyMode": "Apply",
+  "saveDiagnostics": "Save diagnostics",
+  "diagnosticsSaved": "Diagnostics saved to {path}",
+  "diagnosticsFailed": "Could not write diagnostics.",
+  "@diagnosticsSaved": {
+    "placeholders": {
+      "path": {
+        "type": "String"
+      }
+    }
+  },
   "registerAllSuccess": "Registered on all endpoints. Audio service restarted. Reboot if effects do not work.",
   "registrationFailed": "Registration failed.",
   "registerSingleSuccess": "Registered. Audio service restarted. Reboot if effects do not work.",

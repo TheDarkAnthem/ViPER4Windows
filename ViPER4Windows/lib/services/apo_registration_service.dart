@@ -200,12 +200,34 @@ Set-ItemProperty -Path $apoRegPath -Name "APOInterface0" -Value "{FD7F2B29-24D0-
     }
   }
 
+  /// Restarts the Windows audio stack so a changed registration is used
+  /// without a reboot.
+  ///
+  /// AudioEndpointBuilder caches each endpoint's effect properties, so
+  /// restarting Audiosrv alone can leave the old registration in force.
+  /// Stop-Service waits for the service to stop and, with -Force, never
+  /// prompts about dependent services.
   Future<void> _restartAudioService() async {
-    // sc.exe is non-interactive; net.exe blocks on the dependent-service
-    // confirmation prompt when no console is attached.
-    await Process.run('sc.exe', ['stop', 'Audiosrv']);
-    await Future.delayed(const Duration(seconds: 2));
-    await Process.run('sc.exe', ['start', 'Audiosrv']);
+    await _runPowerShell(r'''
+Stop-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue
+Stop-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue
+Start-Service -Name AudioEndpointBuilder -ErrorAction SilentlyContinue
+Start-Service -Name Audiosrv -ErrorAction SilentlyContinue
+''');
+  }
+
+  /// Creates the driver's log folder and lets the audio engine write to it.
+  ///
+  /// The driver logs to %ProgramData%\ViPER4Windows from inside audiodg. A
+  /// sandboxed audiodg can neither create that folder nor write to one with
+  /// default permissions, which left no log at all.
+  Future<void> ensureDriverLogFolder() async {
+    await _runPowerShell(r'''
+$dir = Join-Path $env:ProgramData "ViPER4Windows"
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+icacls $dir /grant "*S-1-5-19:(OI)(CI)M" "*S-1-15-2-1:(OI)(CI)M" "*S-1-15-2-2:(OI)(CI)M" /C /Q | Out-Null
+icacls $dir /setintegritylevel "(OI)(CI)L" /C /Q | Out-Null
+''');
   }
 
   Future<String> _runPowerShell(String script, {List<String>? args}) async {

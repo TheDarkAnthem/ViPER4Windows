@@ -28,7 +28,17 @@ final class SecurityAttributes extends Struct {
   external int bInheritHandle;
 }
 
-const securitySddl = 'D:(A;;GA;;;WD)(A;;GA;;;BA)(A;;GA;;;SY)S:(ML;;NW;;;LW)';
+// Who may open the shared memory and events the driver reads:
+//   WD  Everyone, BA Administrators, SY SYSTEM   as before
+//   AC  ALL APPLICATION PACKAGES                 a sandboxed (AppContainer) audiodg
+//   S-1-15-2-2  ALL RESTRICTED APPLICATION PACKAGES   the same for an LPAC sandbox
+// "Everyone" does not include AppContainer processes. On Windows builds that
+// run audiodg in one, the driver loaded but could not open these objects, so
+// it never received settings and never reported status.
+// ML;;NW;;;LW is the low-integrity label such a process also needs to write.
+const securitySddl =
+    'D:(A;;GA;;;WD)(A;;GA;;;BA)(A;;GA;;;SY)(A;;GRGW;;;AC)(A;;GRGW;;;S-1-15-2-2)'
+    'S:(ML;;NW;;;LW)';
 
 final _advapi32 = DynamicLibrary.open('advapi32.dll');
 final _kernel32 = DynamicLibrary.open('kernel32.dll');

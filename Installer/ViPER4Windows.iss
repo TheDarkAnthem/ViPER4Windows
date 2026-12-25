@@ -25,7 +25,6 @@ MinVersion=10.0.17763
 AppMutex=Global\ViPER4Windows_SingleInstance
 CloseApplications=force
 RestartApplications=no
-AlwaysRestart=yes
 ChangesEnvironment=yes
 
 [Languages]
@@ -55,10 +54,8 @@ Root: HKLM; Subkey: "SYSTEM\CurrentControlSet\Control\Session Manager\Environmen
   Tasks: addtopath; Check: NeedsAddPath('{app}')
 
 [Run]
-Filename: "{sys}\shutdown.exe"; Parameters: "/r /t 10 /c ""ViPER4Windows has been installed. Rebooting in 10 seconds to load the audio driver."""; Description: "Reboot now (required for audio driver)"; Flags: postinstall skipifsilent nowait
-
-[Messages]
-FinishedLabel=Setup has finished installing [name] on your computer.%n%nA reboot is required for the audio driver to load properly.
+; runascurrentuser: the app needs administrator rights, and Setup already has them.
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#MyAppName}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [Code]
 const
@@ -78,17 +75,62 @@ begin
   Result := Pos(';' + Uppercase(Param) + ';', ';' + Uppercase(OrigPath) + ';') = 0;
 end;
 
+var
+  // True when the unsigned-APO switch was off before this install. Windows
+  // reads it when the audio engine starts for the first time, so only then is
+  // a reboot asked for.
+  RebootNeeded: Boolean;
+  AudioStopped: Boolean;
+
+// The audio engine keeps the driver DLL loaded. Stopping the audio services
+// ends that process, so the DLL can be replaced and the new registration is
+// read when the services start again. No reboot needed for an update.
+// Stop-Service waits for the stop and never prompts.
+procedure StopAudioServices();
+var
+  ResultCode: Integer;
+begin
+  AudioStopped := True;
+  Exec('powershell', '-NoProfile -NonInteractive -Command "Stop-Service -Name Audiosrv -Force -ErrorAction SilentlyContinue; Stop-Service -Name AudioEndpointBuilder -Force -ErrorAction SilentlyContinue"',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure StartAudioServices();
+var
+  ResultCode: Integer;
+begin
+  if not AudioStopped then
+    exit;
+  AudioStopped := False;
+  Exec('powershell', '-NoProfile -NonInteractive -Command "Start-Service -Name AudioEndpointBuilder -ErrorAction SilentlyContinue; Start-Service -Name Audiosrv -ErrorAction SilentlyContinue"',
+       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
   Exec('taskkill', '/f /im ViPER4Windows.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  StopAudioServices();
   Result := '';
+end;
+
+function NeedRestart(): Boolean;
+begin
+  Result := RebootNeeded;
+end;
+
+// Runs however Setup ends, so a cancelled or failed install never leaves the
+// PC without sound.
+procedure DeinitializeSetup();
+begin
+  StartAudioServices();
 end;
 
 procedure RegisterAPODriver();
 var
   DllPath, ApoRegPath, AudioPath: String;
+  ProtectedOff: Cardinal;
 begin
   DllPath := ExpandConstant('{app}\ViPER4WindowsAPO.dll');
 
@@ -119,6 +161,8 @@ begin
 
   // Disable protected audio for unsigned APO
   AudioPath := 'SOFTWARE\Microsoft\Windows\CurrentVersion\Audio';
+  if not (RegQueryDWordValue(HKLM, AudioPath, 'DisableProtectedAudioDG', ProtectedOff) and (ProtectedOff = 1)) then
+    RebootNeeded := True;
   RegWriteDWordValue(HKLM, AudioPath, 'DisableProtectedAudioDG', 1);
 end;
 
@@ -254,8 +298,10 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssPostInstall then
+  if CurStep = ssPostInstall then begin
     RegisterAPODriver();
+    StartAudioServices();
+  end;
 end;
 
 procedure RemoveAutostartShortcut();

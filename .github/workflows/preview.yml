@@ -1,0 +1,36 @@
+name: Preview
+
+# Debug helper: renders the window frame (title bar and navigation rail) to
+# PNG and prints it base64-encoded in the log. Runs only on debug/** branches.
+
+on:
+  push:
+    branches: ["debug/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ViPER4Windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.4
+          cache: true
+      - run: flutter pub get
+      - run: flutter gen-l10n
+      - run: flutter test test/shell_preview_test.dart
+      - name: Print renders
+        run: |
+          for f in build/preview/*.png; do
+            echo "=====PNG $f"
+            base64 -w0 "$f"
+            echo
+            echo "=====END"
+          done

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fluent_ui/fluent_ui.dart';
@@ -5,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:viper4windows/l10n/app_localizations.dart';
 import 'package:viper4windows/models/viper_state.dart';
 import 'package:viper4windows/services/apo_registration_service.dart';
+import 'package:viper4windows/services/diagnostics_service.dart';
 import 'package:viper4windows/services/file_logger.dart';
 import 'package:viper4windows/theme/app_colors.dart';
 
@@ -88,6 +90,10 @@ class _SettingsPageState extends State<SettingsPage> {
     try {
       final ok = await action();
       await _refreshEndpoints();
+      // Record the result once the audio stack has come back up.
+      unawaited(
+        Future.delayed(const Duration(seconds: 8), DiagnosticsService.write),
+      );
       if (mounted) {
         displayInfoBar(
           context,
@@ -122,6 +128,29 @@ class _SettingsPageState extends State<SettingsPage> {
       }
     }
     setState(() => _loading = false);
+  }
+
+  Future<void> _saveDiagnostics() async {
+    final l = S.of(context)!;
+    final path = await DiagnosticsService.write();
+    if (!mounted) return;
+    displayInfoBar(
+      context,
+      builder: (ctx, close) {
+        return InfoBar(
+          title: Text(
+            path != null ? l.diagnosticsSaved(path) : l.diagnosticsFailed,
+          ),
+          severity: path != null
+              ? InfoBarSeverity.success
+              : InfoBarSeverity.error,
+          action: IconButton(
+            icon: const Icon(FluentIcons.clear),
+            onPressed: close,
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _registerAll() {
@@ -249,13 +278,22 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            l.apoStatus,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: AppColors.accent,
-            ),
+          Row(
+            children: [
+              Text(
+                l.apoStatus,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.accent,
+                ),
+              ),
+              const Spacer(),
+              Button(
+                onPressed: _saveDiagnostics,
+                child: Text(l.saveDiagnostics),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           _statusRow(
