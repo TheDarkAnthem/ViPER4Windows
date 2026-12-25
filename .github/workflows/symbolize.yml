@@ -1,0 +1,38 @@
+name: Symbolize crash
+
+# Debug helper: resolves engine addresses from a crash dump to function names,
+# using the engine symbols that ship with the Flutter SDK. Runs only on
+# debug/** branches.
+
+on:
+  push:
+    branches: ["debug/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  symbolize:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.4
+          cache: true
+      - name: Fetch Windows engine artifacts
+        run: flutter precache --windows
+      - name: List engine files
+        shell: pwsh
+        run: |
+          Get-ChildItem "$env:FLUTTER_ROOT\bin\cache\artifacts\engine" | Select-Object Name
+          Get-ChildItem "$env:FLUTTER_ROOT\bin\cache\artifacts\engine\windows-x64-release" | Select-Object Name, Length
+      - name: Symbolize
+        shell: pwsh
+        run: |
+          $dir = "$env:FLUTTER_ROOT\bin\cache\artifacts\engine\windows-x64-release"
+          Get-ChildItem tools\symbolize\*.txt | ForEach-Object {
+            Write-Host "===== $($_.Name)"
+            python tools\symbolize\symbolize.py $dir $_.FullName
+          }
