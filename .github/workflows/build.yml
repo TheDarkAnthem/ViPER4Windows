@@ -139,15 +139,23 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           Compress-Archive -Path ViPER4Windows\build\windows\x64\runner\Release\*, ViPER4WindowsAPO\build\Release\ViPER4WindowsAPO.dll -DestinationPath ViPER4Windows-files.zip -Force
           $assets = @('build/installer/ViPER4Windows_Setup.exe', 'ViPER4Windows-files.zip')
+          $notes = "docs/release-notes/$env:VERSION_NAME.md"
 
+          # A release drafted by hand on github.com already exists when its
+          # tag triggers this build: attach the files, and fill in the notes
+          # if it was published without any.
           gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $body = gh release view $tag --repo $env:GITHUB_REPOSITORY --json body --jq .body
+            if ([string]::IsNullOrWhiteSpace($body) -and (Test-Path $notes)) {
+              gh release edit $tag --repo $env:GITHUB_REPOSITORY --notes-file $notes
+            }
             exit $LASTEXITCODE
           }
 
           $flags = @('--title', "ViPER4Windows $env:VERSION_NAME", '--verify-tag')
-          $notes = "docs/release-notes/$env:VERSION_NAME.md"
           if (Test-Path $notes) { $flags += @('--notes-file', $notes) } else { $flags += '--generate-notes' }
           if ($env:VERSION_NAME -match '-') { $flags += '--prerelease' }
           gh release create $tag @assets --repo $env:GITHUB_REPOSITORY @flags
