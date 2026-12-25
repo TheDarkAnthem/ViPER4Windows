@@ -49,6 +49,19 @@ bool _acquireSingleInstanceLock() {
 
 final _log = AppLogger('Main');
 
+// The app publishes no accessibility (semantics) tree unless it is built with
+// --dart-define=V4W_SEMANTICS=true.
+//
+// Reason: with a tree, the Flutter Windows engine crashes the app as soon as
+// any UI Automation client looks at the window and a widget is then moved
+// under a new parent. The engine's AccessibilityBridge dereferences a null
+// parent in CreateRemoveReparentedNodesUpdate (accessibility_bridge.cc), an
+// access violation in flutter_windows.dll with no Dart error. Seen on
+// Flutter 3.50.4 and on the engine upstream 2.0.1 shipped with.
+//
+// Cost: screen readers and other UI Automation tools cannot read the app.
+const _semanticsEnabled = bool.fromEnvironment('V4W_SEMANTICS');
+
 late final bool isAutoStart;
 
 void main(List<String> args) async {
@@ -94,10 +107,9 @@ void main(List<String> args) async {
   final pipeServer = ControlPipeServer(dispatch.dispatch);
   unawaited(pipeServer.start());
 
-  runApp(
-    ChangeNotifierProvider<ViperState>(
-      create: (_) => viperState,
-      child: ViperApp(settings: settings),
-    ),
+  final Widget app = ChangeNotifierProvider<ViperState>(
+    create: (_) => viperState,
+    child: ViperApp(settings: settings),
   );
+  runApp(_semanticsEnabled ? app : ExcludeSemantics(child: app));
 }

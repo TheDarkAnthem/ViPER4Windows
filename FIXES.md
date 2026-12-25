@@ -57,6 +57,27 @@ reset `update_count` to 0, and could then land on the count the driver had
 already seen, which made the driver skip that update. The app now continues
 from the existing counter.
 
+### 6. App crashed with no error while running
+
+Crash dumps show an access violation in `flutter_windows.dll`, in
+`flutter::AccessibilityBridge::CreateRemoveReparentedNodesUpdate`
+(`accessibility_bridge.cc`). The engine reads the parent of a node that has
+none. It happens when some program inspects the window through UI Automation
+and the UI then moves a widget under a new parent. The upstream 2.0.1 build
+crashes at the same instruction, so this is an engine bug, not a change made
+here.
+
+Workaround: the app no longer publishes an accessibility tree
+(`ExcludeSemantics` at the root, `main.dart`). Screen readers cannot read the
+app as a result. Build with `--dart-define=V4W_SEMANTICS=true` to turn the
+tree back on.
+
+Not fixed: upstream builds also crash while quitting, at a different place in
+the engine. That one only happens on exit.
+
+`tools/symbolize` on the `debug/symbolize-crash` branch resolves engine
+addresses from a dump to function names.
+
 ## Title bar
 
 The native Windows title bar is gone (`TitleBarStyle.hidden` in `main.dart`).
