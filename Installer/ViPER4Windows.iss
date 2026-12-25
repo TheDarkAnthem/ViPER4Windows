@@ -130,12 +130,20 @@ begin
   // Kill app if running
   Exec('taskkill', '/f /im ViPER4Windows.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-  // Unregister ViPER from ALL audio endpoints via PowerShell
+  // Unregister ViPER from ALL audio endpoints via PowerShell. An endpoint the
+  // app registered has its original FxProperties values saved under
+  // HKLM\SOFTWARE\ViPER4Windows\Backup\<endpoint>; those are put back as
+  // they were. Endpoints without a backup fall through to the older cleanup.
   ScriptPath := ExpandConstant('{tmp}\viper_unreg.ps1');
   SaveStringToFile(ScriptPath,
     '$viperClsid = "{B5A2C3D4-E6F7-4A8B-9C0D-1E2F3A4B5C6D}"' + #13#10 +
     '$viperRegPath = "HKLM:\SOFTWARE\ViPER4Windows"' + #13#10 +
     '$renderPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"' + #13#10 +
+    '$fxGuid = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d}"' + #13#10 +
+    '$modesGuid = "{d3993a3f-99c2-4402-b5ec-a92a0367664b}"' + #13#10 +
+    '$managed = @("$fxGuid,0", "$fxGuid,1", "$fxGuid,2", "$fxGuid,5", "$fxGuid,6", "$fxGuid,7")' + #13#10 +
+    '$managed += @("$fxGuid,13", "$fxGuid,14", "$fxGuid,15", "$modesGuid,5", "$modesGuid,6")' + #13#10 +
+    '$managed += @("{1da5d803-d492-4edd-8c23-e0c0ffee7f0e},5")' + #13#10 +
     'foreach ($ep in Get-ChildItem $renderPath -ErrorAction SilentlyContinue) {' + #13#10 +
     '    $fxPath = "$($ep.PSPath)\FxProperties"' + #13#10 +
     '    if (-not (Test-Path $fxPath)) { continue }' + #13#10 +
@@ -163,6 +171,16 @@ begin
     '            $key.Close()' + #13#10 +
     '        }' + #13#10 +
     '    } catch {}' + #13#10 +
+    '    $bkPath = "HKLM:\SOFTWARE\ViPER4Windows\Backup\$epId"' + #13#10 +
+    '    if (Test-Path $bkPath) {' + #13#10 +
+    '        $bk = Get-Item $bkPath' + #13#10 +
+    '        $bkNames = $bk.GetValueNames()' + #13#10 +
+    '        foreach ($n in $managed) {' + #13#10 +
+    '            if ($bkNames -contains $n) { Set-ItemProperty -Path $fxPath -Name $n -Value $bk.GetValue($n) -Type $bk.GetValueKind($n) -Force }' + #13#10 +
+    '            else { Remove-ItemProperty -Path $fxPath -Name $n -Force -ErrorAction SilentlyContinue }' + #13#10 +
+    '        }' + #13#10 +
+    '        continue' + #13#10 +
+    '    }' + #13#10 +
     '    $origSFX = $null; $origComp = $null; $origSfxNew = $null; $origMfxNew = $null' + #13#10 +
     '    if (Test-Path $viperRegPath) {' + #13#10 +
     '        $vprops = Get-ItemProperty -Path $viperRegPath -ErrorAction SilentlyContinue' + #13#10 +
@@ -203,7 +221,7 @@ begin
     '        Remove-ItemProperty -Path $viperRegPath -Name "OrigMFXNew_$epId" -Force -ErrorAction SilentlyContinue' + #13#10 +
     '    }' + #13#10 +
     '}' + #13#10 +
-    'if (Test-Path $viperRegPath) { Remove-Item $viperRegPath -Force -ErrorAction SilentlyContinue }' + #13#10,
+    'if (Test-Path $viperRegPath) { Remove-Item $viperRegPath -Recurse -Force -ErrorAction SilentlyContinue }' + #13#10,
     False);
   Exec('powershell', '-NoProfile -ExecutionPolicy Bypass -File "' + ScriptPath + '"',
        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);

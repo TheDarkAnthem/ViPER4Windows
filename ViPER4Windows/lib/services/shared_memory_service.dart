@@ -207,6 +207,18 @@ class SharedMemoryService {
 
   void _initParamsHeader() {
     if (_pParamsView == null || _pParamsView == nullptr) return;
+    final base = _pParamsView!.address;
+    if (Pointer<Uint32>.fromAddress(base + _hdrMagic).value == _v4wMagic &&
+        Pointer<Uint32>.fromAddress(base + _hdrVersion).value ==
+            _v4wFormatVersion) {
+      // The mapping outlived the previous app run because audiodg still has
+      // it open. Carry on from its counter: restarting at 0 could land on the
+      // value the driver saw last, and the driver would skip that update.
+      _updateCount = Pointer<Int32>.fromAddress(base + _hdrUpdateCount).value;
+      _producerActiveSlot =
+          Pointer<Int32>.fromAddress(base + _hdrActiveIndex).value == 0 ? 0 : 1;
+      return;
+    }
     final bytes = _pParamsView!.cast<Uint8>();
     final bd = ByteData(_hdrSize);
     bd.setUint32(_hdrMagic, _v4wMagic, Endian.little);

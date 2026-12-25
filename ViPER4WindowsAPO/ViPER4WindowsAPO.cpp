@@ -25,6 +25,11 @@ static constexpr char kArch[] = "unknown";
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "avrt.lib")
 
+// Instances currently locked for processing in this audiodg process. Logged
+// so a doubled effect (the APO loaded in two slots of one endpoint) is easy
+// to spot in viper_apo.log.
+static std::atomic<long> g_locked_instances{0};
+
 const CRegAPOProperties<1> CViPER4WindowsMFX::RegProperties(
     CLSID_ViPER4WindowsMFX,
     L"ViPER4Windows MFX",
@@ -42,6 +47,10 @@ CViPER4WindowsMFX::CViPER4WindowsMFX() :
     CBaseAudioProcessingObject(RegProperties) {}
 
 CViPER4WindowsMFX::~CViPER4WindowsMFX() {
+    if (counted_lock_) {
+        counted_lock_ = false;
+        g_locked_instances.fetch_sub(1, std::memory_order_relaxed);
+    }
     StopParamWatch();
     delete staged_params_.exchange(nullptr, std::memory_order_relaxed);
     delete consumed_params_.exchange(nullptr, std::memory_order_relaxed);
@@ -359,18 +368,29 @@ STDMETHODIMP CViPER4WindowsMFX::LockForProcess(
 
     WriteStatusShm();
 
+    if (!counted_lock_) {
+        counted_lock_ = true;
+        g_locked_instances.fetch_add(1, std::memory_order_relaxed);
+    }
     ViPERLog(
-        "[ViPER] LockForProcess (this=%p): SUCCESS ch=%u rate=%u maxFrames=%u\n",
+        "[ViPER] LockForProcess (this=%p): SUCCESS ch=%u rate=%u maxFrames=%u "
+        "endpoint=%ls locked_instances=%ld\n",
         this,
         channel_count_,
         sample_rate_,
-        max_frames_
+        max_frames_,
+        endpoint_id_,
+        g_locked_instances.load(std::memory_order_relaxed)
     );
     return S_OK;
 }
 
 STDMETHODIMP CViPER4WindowsMFX::UnlockForProcess() {
     ViPERLog("[ViPER] UnlockForProcess called (this=%p)\n", this);
+    if (counted_lock_) {
+        counted_lock_ = false;
+        g_locked_instances.fetch_sub(1, std::memory_order_relaxed);
+    }
     if (child_cfg_) {
         child_cfg_->UnlockForProcess();
     }
@@ -653,7 +673,14 @@ unsigned long __stdcall CViPER4WindowsMFX::ParamWatchThread(void *parameter) {
             handles[handle_count++] = self->bulk_event_;
         }
 
-        DWORD timeout = (handle_count > 1) ? INFINITE : 1000;
+        // The params/bulk events are auto-reset: one SetEvent wakes exactly one
+        // waiter. With more than one APO instance alive (a stream instance per
+        // app plus a mode instance, or several registered endpoints) the other
+        // instances never woke up and kept running the old settings, so an
+        // effect switched off and on again could stay off. update_count and
+        // the bulk seq are the source of truth, so poll them; the event only
+        // makes the common case faster.
+        DWORD timeout = (handle_count > 1) ? 50 : 1000;
         DWORD result = WaitForMultipleObjects(handle_count, handles, FALSE, timeout);
         if (result == WAIT_OBJECT_0) break;
 

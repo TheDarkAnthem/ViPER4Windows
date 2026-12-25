@@ -1,0 +1,98 @@
+name: Build
+
+# Builds the APO driver, the Flutter app and the installer on a GitHub-hosted
+# Windows runner. Download the results from the run's "Artifacts" section.
+
+on:
+  push:
+    branches: [main, "fix/**"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  VERSION_NAME: "2.0.1"
+  VERSION_CODE: "260818"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: microsoft/setup-msbuild@v2
+
+      # The project file asks for toolset v145. Use it when the runner's Visual
+      # Studio has it, otherwise fall back to the VS 2022 toolset.
+      - name: Pick platform toolset
+        id: toolset
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $line = & $vswhere -latest -products * -property catalog_productLineVersion
+          $toolset = if ($line -eq '2022') { 'v143' } else { 'v145' }
+          Write-Host "Visual Studio $line -> $toolset"
+          "toolset=$toolset" >> $env:GITHUB_OUTPUT
+
+      - name: Build APO driver
+        shell: pwsh
+        run: |
+          $env:CL = '/DVERSION_CODE=${{ env.VERSION_CODE }} /DVERSION_NAME=\"${{ env.VERSION_NAME }}\"'
+          msbuild ViPER4WindowsAPO\ViPER4WindowsAPO.vcxproj /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=${{ steps.toolset.outputs.toolset }} /m /v:minimal
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Stamp app version
+        shell: pwsh
+        run: |
+          (Get-Content ViPER4Windows\pubspec.yaml) -replace '^version: .*', 'version: ${{ env.VERSION_NAME }}' | Set-Content ViPER4Windows\pubspec.yaml
+          Copy-Item ViPER4Windows\assets\app_icon.ico ViPER4Windows\windows\runner\resources\app_icon.ico -Force
+
+      - name: flutter pub get
+        working-directory: ViPER4Windows
+        run: flutter pub get
+
+      - name: flutter gen-l10n
+        working-directory: ViPER4Windows
+        run: flutter gen-l10n
+
+      - name: flutter analyze
+        working-directory: ViPER4Windows
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: flutter build windows
+        working-directory: ViPER4Windows
+        run: flutter build windows --release
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          (Get-Content Installer\ViPER4Windows.iss) -replace '#define MyAppVersion ".*"', '#define MyAppVersion "${{ env.VERSION_NAME }}"' | Set-Content Installer\ViPER4Windows.iss
+          & $iscc Installer\ViPER4Windows.iss
+          exit $LASTEXITCODE
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ViPER4Windows-installer
+          path: build/installer/ViPER4Windows_Setup.exe
+          if-no-files-found: error
+
+      # Loose files, to swap into an existing install without the installer.
+      - name: Upload app and driver
+        uses: actions/upload-artifact@v4
+        with:
+          name: ViPER4Windows-files
+          path: |
+            ViPER4Windows/build/windows/x64/runner/Release/
+            ViPER4WindowsAPO/build/Release/ViPER4WindowsAPO.dll
+          if-no-files-found: error

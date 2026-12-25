@@ -4,15 +4,38 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:viper4windows/services/file_logger.dart';
 
+/// Which FxProperties slots carry the ViPER APO on an endpoint. The values
+/// are the names the native `v4w/apo_registry` channel accepts.
+class ApoRegistrationMode {
+  /// Modern stream + mode effect slots. Upstream default.
+  static const sfxMfx = 'sfx_mfx';
+
+  /// Modern mode effect slot only: one APO instance per endpoint.
+  static const mfx = 'mfx';
+
+  /// Legacy pre-mix + post-mix slots, for endpoints that never load an APO
+  /// from the modern slots (seen on Bluetooth A2DP and NVIDIA HDMI/DP).
+  static const lfxGfx = 'lfx_gfx';
+
+  /// Legacy post-mix slot only: one APO instance per endpoint.
+  static const gfx = 'gfx';
+
+  static const all = [sfxMfx, mfx, lfxGfx, gfx];
+}
+
 class ApoEndpointInfo {
   final String id;
   final String name;
   final bool registered;
 
+  /// One of [ApoRegistrationMode], or empty when not registered.
+  final String mode;
+
   ApoEndpointInfo({
     required this.id,
     required this.name,
     required this.registered,
+    this.mode = '',
   });
 }
 
@@ -48,6 +71,10 @@ if (-not $val -or $val.DisableProtectedAudioDG -ne 1) {
     final script = r'''
 $renderPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render"
 $viperClsid = "{B5A2C3D4-E6F7-4A8B-9C0D-1E2F3A4B5C6D}"
+function HasViper($v) {
+    if ($null -eq $v) { return $false }
+    return (@($v) -contains $viperClsid)
+}
 $results = @()
 foreach ($ep in Get-ChildItem $renderPath) {
     $props = Get-ItemProperty $ep.PSPath -ErrorAction SilentlyContinue
@@ -60,19 +87,27 @@ foreach ($ep in Get-ChildItem $renderPath) {
     if (-not $name) { $name = "Unknown" }
     $fxPath = "$($ep.PSPath)\FxProperties"
     $registered = $false
+    $mode = ""
     if (Test-Path $fxPath) {
         $fxProps = Get-ItemProperty $fxPath -ErrorAction SilentlyContinue
+        $lfx = $fxProps.'{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},1'
+        $gfx = $fxProps.'{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},2'
         $sfx = $fxProps.'{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},5'
         $mfx = $fxProps.'{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},6'
         $compSfx = $fxProps.'{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},13'
         $compMfx = $fxProps.'{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},14'
-        if ($sfx -eq $viperClsid -or $mfx -eq $viperClsid) { $registered = $true }
-        if ($compSfx -is [array] -and $compSfx -contains $viperClsid) { $registered = $true }
-        elseif ($compSfx -eq $viperClsid) { $registered = $true }
-        if ($compMfx -is [array] -and $compMfx -contains $viperClsid) { $registered = $true }
-        elseif ($compMfx -eq $viperClsid) { $registered = $true }
+        $hasLfx = HasViper $lfx
+        $hasGfx = HasViper $gfx
+        $hasSfx = (HasViper $sfx) -or (HasViper $compSfx)
+        $hasMfx = (HasViper $mfx) -or (HasViper $compMfx)
+        $registered = $hasLfx -or $hasGfx -or $hasSfx -or $hasMfx
+        if ($hasLfx -and $hasGfx) { $mode = "lfx_gfx" }
+        elseif ($hasGfx) { $mode = "gfx" }
+        elseif ($hasSfx -and $hasMfx) { $mode = "sfx_mfx" }
+        elseif ($hasMfx) { $mode = "mfx" }
+        elseif ($registered) { $mode = "sfx_mfx" }
     }
-    $results += @{ id = $ep.PSChildName; name = $name; registered = $registered }
+    $results += @{ id = $ep.PSChildName; name = $name; registered = $registered; mode = $mode }
 }
 $results | ConvertTo-Json -Compress
 ''';
@@ -86,6 +121,7 @@ $results | ConvertTo-Json -Compress
         id: m['id'] as String,
         name: m['name'] as String,
         registered: m['registered'] as bool,
+        mode: (m['mode'] as String?) ?? '',
       );
     }).toList();
   }
@@ -126,11 +162,15 @@ Set-ItemProperty -Path $apoRegPath -Name "APOInterface0" -Value "{FD7F2B29-24D0-
     return count > 0;
   }
 
-  Future<bool> registerOnEndpoint(String endpointId) async {
-    _log.info('Registering endpoint: $endpointId');
+  Future<bool> registerOnEndpoint(
+    String endpointId, {
+    String mode = ApoRegistrationMode.sfxMfx,
+  }) async {
+    _log.info('Registering endpoint: $endpointId (mode=$mode)');
     try {
       final ok = await _nativeChannel.invokeMethod<bool>('registerEndpoint', {
         'endpoint_id': endpointId,
+        'mode': mode,
       });
       if (ok == true) {
         await _restartAudioService();

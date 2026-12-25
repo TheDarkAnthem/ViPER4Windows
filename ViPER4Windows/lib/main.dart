@@ -63,11 +63,16 @@ void main(List<String> args) async {
   _log.info('Single instance lock acquired');
 
   await windowManager.ensureInitialized();
+  // No native title bar: the app draws its own (see _Shell in app.dart). Set
+  // here as well as in the options below, because an autostart launch never
+  // reaches waitUntilReadyToShow and would keep the system title bar.
+  await windowManager.setTitleBarStyle(TitleBarStyle.hidden);
   const windowOptions = WindowOptions(
     size: Size(1100, 720),
     minimumSize: Size(1100, 720),
     center: true,
     title: 'ViPER4Windows',
+    titleBarStyle: TitleBarStyle.hidden,
   );
   if (!isAutoStart) {
     windowManager.waitUntilReadyToShow(windowOptions, () async {

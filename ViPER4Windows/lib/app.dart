@@ -1,6 +1,7 @@
 import 'dart:ffi' hide Size;
 
 import 'package:fluent_ui/fluent_ui.dart';
+import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'package:system_tray/system_tray.dart';
@@ -17,11 +18,15 @@ import 'package:viper4windows/pages/tone_page.dart';
 import 'package:viper4windows/services/file_logger.dart';
 import 'package:viper4windows/services/settings_service.dart';
 import 'package:viper4windows/theme/app_colors.dart';
+import 'package:viper4windows/widgets/app_window_buttons.dart';
 import 'package:viper4windows/widgets/status_indicator.dart';
 import 'package:window_manager/window_manager.dart';
 
 const _deepBg = Color(0xFF1A1A2E);
 const _navBg = Color(0xFF0F3460);
+// The in-app title bar is the window's only title bar.
+const _titleBarHeight = 40.0;
+const _paneCompactWidth = 40.0;
 final _log = AppLogger('App');
 
 class ViperApp extends StatefulWidget {
@@ -97,13 +102,74 @@ class _ShellState extends State<_Shell> with WindowListener {
   bool _trayReady = false;
   Locale? _trayLocale;
   bool _trayBusy = false;
+  bool _isMaximized = false;
 
   @override
   void initState() {
     super.initState();
     windowManager.addListener(this);
     windowManager.setPreventClose(true);
+    windowManager.isMaximized().then(_setMaximized);
     _log.info('Shell initialized');
+  }
+
+  void _setMaximized(bool value) {
+    if (!mounted || value == _isMaximized) return;
+    setState(() => _isMaximized = value);
+  }
+
+  @override
+  void onWindowMaximize() => _setMaximized(true);
+
+  @override
+  void onWindowUnmaximize() => _setMaximized(false);
+
+  Future<void> _toggleMaximize() async {
+    if (await windowManager.isMaximized()) {
+      await windowManager.unmaximize();
+    } else {
+      await windowManager.maximize();
+    }
+  }
+
+  // Double-click on the title bar maximizes or restores, as a native title
+  // bar does. This is done with raw pointer events instead of TitleBar's
+  // onDoubleTap: a double-tap recognizer on the bar would hold back every
+  // single tap inside it (Master switch, window buttons) by 300 ms.
+  final GlobalKey _titleBarControlsKey = GlobalKey();
+  final GlobalKey _windowButtonsKey = GlobalKey();
+  Duration? _lastTitleBarDown;
+  Offset _lastTitleBarDownAt = Offset.zero;
+
+  bool _isInside(GlobalKey key, Offset position) {
+    final box = key.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return false;
+    return (box.localToGlobal(Offset.zero) & box.size).contains(position);
+  }
+
+  void _onPointerDown(PointerDownEvent event) {
+    if (event.buttons != kPrimaryButton) return;
+    final position = event.position;
+    final onEmptyTitleBar =
+        position.dy <= _titleBarHeight &&
+        // The pane toggle button sits at the left end of the bar.
+        position.dx > _paneCompactWidth &&
+        !_isInside(_titleBarControlsKey, position) &&
+        !_isInside(_windowButtonsKey, position);
+    if (!onEmptyTitleBar) {
+      _lastTitleBarDown = null;
+      return;
+    }
+    final last = _lastTitleBarDown;
+    if (last != null &&
+        event.timeStamp - last <= const Duration(milliseconds: 400) &&
+        (position - _lastTitleBarDownAt).distance <= 8) {
+      _lastTitleBarDown = null;
+      _toggleMaximize();
+      return;
+    }
+    _lastTitleBarDown = event.timeStamp;
+    _lastTitleBarDownAt = position;
   }
 
   @override
@@ -236,9 +302,24 @@ class _ShellState extends State<_Shell> with WindowListener {
     final state = context.watch<ViperState>();
     final l = S.of(context)!;
 
+    return Listener(
+      onPointerDown: _onPointerDown,
+      child: _buildNavigationView(state, l),
+    );
+  }
+
+  Widget _buildNavigationView(ViperState state, S l) {
     return NavigationView(
       titleBar: TitleBar(
         isBackButtonVisible: false,
+        height: _titleBarHeight,
+        // Dragging an empty part of the bar moves the window.
+        onDragStarted: windowManager.startDragging,
+        captionControls: AppWindowButtons(
+          key: _windowButtonsKey,
+          isMaximized: _isMaximized,
+          height: _titleBarHeight,
+        ),
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -292,8 +373,10 @@ class _ShellState extends State<_Shell> with WindowListener {
                   ],
                 ),
               ),
-            _buildMasterToggle(state, l),
-            const SizedBox(width: 8),
+            KeyedSubtree(
+              key: _titleBarControlsKey,
+              child: _buildMasterToggle(state, l),
+            ),
           ],
         ),
       ),
@@ -301,7 +384,10 @@ class _ShellState extends State<_Shell> with WindowListener {
         selected: _selectedIndex,
         onChanged: (i) => setState(() => _selectedIndex = i),
         displayMode: PaneDisplayMode.compact,
-        size: const NavigationPaneSize(compactWidth: 40, openWidth: 180),
+        size: const NavigationPaneSize(
+          compactWidth: _paneCompactWidth,
+          openWidth: 180,
+        ),
         items: [
           PaneItem(
             icon: Icon(FluentIcons.volume2, size: 16.0),

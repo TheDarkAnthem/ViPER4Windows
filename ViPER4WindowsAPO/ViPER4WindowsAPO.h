@@ -135,6 +135,7 @@ private:
     UINT32 channel_count_ = 2;
     UINT32 sample_rate_ = 48000;
     UINT32 max_frames_ = 0;
+    bool counted_lock_ = false;
 
     IAudioProcessingObject *child_apo_ = nullptr;
     IAudioProcessingObjectRT *child_rt_ = nullptr;

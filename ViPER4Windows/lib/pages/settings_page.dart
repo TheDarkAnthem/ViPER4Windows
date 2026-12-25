@@ -28,6 +28,8 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final ApoRegistrationService _registration = ApoRegistrationService();
   List<ApoEndpointInfo> _endpoints = [];
+  // Mode picked in the dropdown per endpoint id, before it is applied.
+  final Map<String, String> _pendingModes = {};
   bool _loading = false;
   bool _startAtBoot = false;
 
@@ -131,10 +133,29 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _registerSingle(String endpointId) {
+  String _modeFor(ApoEndpointInfo ep) {
+    final picked = _pendingModes[ep.id];
+    if (picked != null) return picked;
+    return ep.mode.isNotEmpty ? ep.mode : ApoRegistrationMode.sfxMfx;
+  }
+
+  String _modeLabel(S l, String mode) {
+    switch (mode) {
+      case ApoRegistrationMode.mfx:
+        return l.regModeMfx;
+      case ApoRegistrationMode.lfxGfx:
+        return l.regModeLfxGfx;
+      case ApoRegistrationMode.gfx:
+        return l.regModeGfx;
+      default:
+        return l.regModeSfxMfx;
+    }
+  }
+
+  Future<void> _registerSingle(String endpointId, String mode) {
     final l = S.of(context)!;
     return _runRegistrationAction(
-      () => _registration.registerOnEndpoint(endpointId),
+      () => _registration.registerOnEndpoint(endpointId, mode: mode),
       l.registerSingleSuccess,
       l.registrationFailed,
     );
@@ -376,13 +397,44 @@ class _SettingsPageState extends State<SettingsPage> {
                       ],
                     ),
                   ),
+                  // Slot the APO is registered in. Changing it on a registered
+                  // endpoint turns the button into "Apply".
+                  ComboBox<String>(
+                    value: _modeFor(ep),
+                    items: [
+                      for (final mode in ApoRegistrationMode.all)
+                        ComboBoxItem(
+                          value: mode,
+                          child: Text(_modeLabel(l, mode)),
+                        ),
+                    ],
+                    onChanged: _loading
+                        ? null
+                        : (v) {
+                            if (v != null) {
+                              setState(() => _pendingModes[ep.id] = v);
+                            }
+                          },
+                  ),
+                  const SizedBox(width: 8),
                   Button(
                     onPressed: _loading
                         ? null
-                        : () => ep.registered
-                              ? _unregisterSingle(ep.id)
-                              : _registerSingle(ep.id),
-                    child: Text(ep.registered ? l.unregister : l.register),
+                        : () {
+                            final mode = _modeFor(ep);
+                            if (ep.registered && mode == ep.mode) {
+                              _unregisterSingle(ep.id);
+                            } else {
+                              _registerSingle(ep.id, mode);
+                            }
+                          },
+                    child: Text(
+                      !ep.registered
+                          ? l.register
+                          : (_modeFor(ep) == ep.mode
+                                ? l.unregister
+                                : l.applyMode),
+                    ),
                   ),
                 ],
               ),
