@@ -78,23 +78,52 @@ the engine. That one only happens on exit.
 `tools/symbolize` on the `debug/symbolize-crash` branch resolves engine
 addresses from a dump to function names.
 
-## Title bar
+### 7. Driver could not talk to the app when the audio engine is sandboxed
 
-The native Windows title bar is gone (`TitleBarStyle.hidden` in `main.dart`).
-The app's own top bar is now the window's title bar:
+Still open: on Windows 11 build 26300 the driver reports nothing and no effect
+is heard. Two likely causes are addressed, neither confirmed on the machine yet.
 
-- Drag any empty part of it to move the window.
-- Double-click an empty part to maximize or restore.
-- Minimize, maximize/restore and close buttons sit at the right end
-  (`lib/widgets/app_window_buttons.dart`). Close still hides to the tray.
-- Status dot, app name, output device and the Master switch stay where they were.
+- The shared memory and events were open to "Everyone", which does not include
+  AppContainer processes. On a build that runs `audiodg` in one, the driver
+  loads but cannot read settings or report status. They now also admit
+  ALL APPLICATION PACKAGES and ALL RESTRICTED APPLICATION PACKAGES
+  (`win32_security.dart`). The driver's log folder gets matching permissions.
+- After registering, only `Audiosrv` was restarted. `AudioEndpointBuilder`
+  caches endpoint effect properties, so it is now restarted too.
 
-Double-click is handled with raw pointer events in `app.dart`. Using the
-title bar's `onDoubleTap` would delay every tap on the Master switch and the
-window buttons by 300 ms.
+`Save diagnostics` on the Settings page writes
+`%APPDATA%\ViPER4Windows\diagnostics.txt`: registration, each active
+endpoint's FxProperties, whether `audiodg` has the driver loaded and whether it
+is sandboxed, the driver log, and related event log entries. It is also
+written 20 s after start and after each register or unregister.
 
-Not available with a custom bar: the Windows 11 snap layout flyout on the
-maximize button.
+## Window frame
+
+The fluent `NavigationView` is replaced by a custom frame
+(`lib/widgets/app_shell.dart`).
+
+- **Navigation rail.** Icon with its label for every page, always visible. No
+  hamburger and no fly-out pane. The selected page has a filled pill and an
+  accent bar. Devices, Presets and Settings sit at the bottom.
+- **Title bar.** The native Windows title bar is gone (`TitleBarStyle.hidden`
+  in `main.dart`). Drag an empty part of the bar to move the window,
+  double-click it to maximize or restore. Minimize, maximize/restore and close
+  are at the right end. Close still hides to the tray.
+- Double-click is handled with raw pointer events in `app.dart`. A double-tap
+  recognizer on the bar would delay every tap on the Master switch and the
+  window buttons by 300 ms.
+- Not available with a custom bar: the Windows 11 snap layout flyout on the
+  maximize button.
+
+`test/shell_preview_test.dart` renders the frame to PNG. The pages themselves
+are not part of that render and are 36 px narrower than before.
+
+## Installer
+
+- No forced reboot. Setup stops the audio services, replaces the files, and
+  starts the services again. It asks for a reboot only when
+  `DisableProtectedAudioDG` was not already set, which is the first install.
+- Setup can launch the app when it finishes.
 
 ## Also added
 
