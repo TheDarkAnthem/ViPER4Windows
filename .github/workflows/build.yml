@@ -2,15 +2,26 @@ name: Build
 
 # Builds the APO driver, the Flutter app and the installer on a GitHub-hosted
 # Windows runner. Download the results from the run's "Artifacts" section.
+#
+# Pushing a tag also publishes a GitHub release for it with the installer
+# attached. The tag is the version: "2.1.0-fork.1" or "v2.1.0-fork.1".
 
 on:
   push:
-    branches: [main, "fix/**"]
+    branches: [main]
+    tags: ["*"]
+  # Branches build through their pull request.
   pull_request:
   workflow_dispatch:
 
+# Creating a release needs write access to the repository contents.
+permissions:
+  contents: write
+
+# Versions for builds that are not tagged. A tag build overrides them below.
 env:
   VERSION_NAME: "2.0.1"
+  APP_VERSION: "2.0.1"
   VERSION_CODE: "260818"
 
 jobs:
@@ -20,6 +31,25 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      # VERSION_NAME: shown by the driver and the installer, the tag as written.
+      # APP_VERSION:  numeric part only, for pubspec.yaml and the exe resources.
+      # VERSION_CODE: build date, yymmdd.
+      - name: Take version from tag
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $name = $env:GITHUB_REF_NAME -replace '^v', ''
+          $numeric = ($name -split '-')[0]
+          if ($numeric -notmatch '^\d+\.\d+\.\d+$') {
+            Write-Error "Tag '$env:GITHUB_REF_NAME' does not start with a version like 2.1.0"
+            exit 1
+          }
+          $code = (Get-Date).ToUniversalTime().ToString('yyMMdd')
+          "VERSION_NAME=$name" >> $env:GITHUB_ENV
+          "APP_VERSION=$numeric" >> $env:GITHUB_ENV
+          "VERSION_CODE=$code" >> $env:GITHUB_ENV
+          Write-Host "Release build $name (app $numeric, code $code)"
 
       - uses: microsoft/setup-msbuild@v2
 
@@ -49,7 +79,7 @@ jobs:
       - name: Stamp app version
         shell: pwsh
         run: |
-          (Get-Content ViPER4Windows\pubspec.yaml) -replace '^version: .*', 'version: ${{ env.VERSION_NAME }}' | Set-Content ViPER4Windows\pubspec.yaml
+          (Get-Content ViPER4Windows\pubspec.yaml) -replace '^version: .*', 'version: ${{ env.APP_VERSION }}' | Set-Content ViPER4Windows\pubspec.yaml
           Copy-Item ViPER4Windows\assets\app_icon.ico ViPER4Windows\windows\runner\resources\app_icon.ico -Force
 
       - name: flutter pub get
@@ -96,3 +126,29 @@ jobs:
             ViPER4Windows/build/windows/x64/runner/Release/
             ViPER4WindowsAPO/build/Release/ViPER4WindowsAPO.dll
           if-no-files-found: error
+
+      # Tag builds only: publish the release, or add the files to it when a
+      # release for this tag already exists. Tags with a suffix after the
+      # version ("-fork.1", "-rc1") are published as pre-releases.
+      - name: Publish release
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          Compress-Archive -Path ViPER4Windows\build\windows\x64\runner\Release\*, ViPER4WindowsAPO\build\Release\ViPER4WindowsAPO.dll -DestinationPath ViPER4Windows-files.zip -Force
+          $assets = @('build/installer/ViPER4Windows_Setup.exe', 'ViPER4Windows-files.zip')
+
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+            exit $LASTEXITCODE
+          }
+
+          $flags = @('--title', "ViPER4Windows $env:VERSION_NAME", '--verify-tag')
+          $notes = "docs/release-notes/$env:VERSION_NAME.md"
+          if (Test-Path $notes) { $flags += @('--notes-file', $notes) } else { $flags += '--generate-notes' }
+          if ($env:VERSION_NAME -match '-') { $flags += '--prerelease' }
+          gh release create $tag @assets --repo $env:GITHUB_REPOSITORY @flags
+          exit $LASTEXITCODE

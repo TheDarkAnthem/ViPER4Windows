@@ -88,24 +88,28 @@ maximize button.
 ## What is verified
 
 - `apo_registry_core.cpp` compiles clean against Windows (mingw-w64) headers.
+- The driver, the app and the installer build on GitHub Actions (Visual Studio
+  2026 toolset v145, Flutter 3.50.4). `flutter analyze` reports nothing in the
+  changed code.
 - `tools/apo_registry_test` passes: all four modes, mode switching, exact
   restore of original values, endpoints registered by the old build, a missing
   `FxProperties` key, and a TrustedInstaller-owned key.
 
 ## What is not verified
 
-- The Dart, ATL (APO) and Inno Setup changes were not compiled. The Dart was
-  written against the sources of the pinned fluent_ui 4.16.1 and window_manager
-  0.5.x.
-- The GitHub Actions workflow has not run yet.
 - Nothing was run against a real Windows audio stack. Whether a given endpoint
   loads the APO in a given mode has to be tested on the machine.
 
 ## Build
 
-On GitHub: push this branch. The "Build" workflow runs on push and can also be
-started by hand from the Actions tab. The installer and the loose files are
-under the run's Artifacts.
+On GitHub: the "Build" workflow runs for `main`, for pull requests and for
+tags, and can be started by hand from the Actions tab. The installer and the
+loose files are under the run's Artifacts.
+
+To release: push a tag such as `2.1.0-fork.1`. The workflow builds with that
+version and publishes a GitHub release with the installer attached. Notes come
+from `docs/release-notes/<version>.md` when that file exists. A tag with a
+suffix after the version is published as a pre-release.
 
 Locally: needs MSBuild with the C++ desktop workload and ATL, Flutter 3.47+,
 and Inno Setup 6 for the installer. `make driver`, `make app`, `make installer`.
